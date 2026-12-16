@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Generated register -- rebuilt offline from the committed GeoJSON via
+# `python -m database.seed_data`, so it does not belong in version control.
+backend/data/database.db
+*.db
+*.sqlite
+*.sqlite3
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# Env
+.env
+.env.*
+!.env.example
+
+# Editors / OS / Logs
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.log
