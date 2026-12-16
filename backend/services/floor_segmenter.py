@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 
+from shapely.errors import GEOSException
 from shapely.geometry import Polygon, box, mapping, shape
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
@@ -31,6 +32,8 @@ MAX_UNITS_PER_FLOOR = 6
 #: Clipped cells smaller than this are merged into a neighbour rather than
 #: becoming their own (unsellable) unit.
 MIN_UNIT_AREA_SQM = 15.0
+#: 2-digit floor index (00-99) supports at most 100 storeys.
+MAX_LEVELS = 100
 
 SQM_TO_SQFT = 10.7639
 
@@ -114,6 +117,24 @@ def _grid_shape(width: float, height: float, n_units: int) -> tuple[int, int]:
     return best_shape
 
 
+def _merge_into_neighbor(kept: list[Polygon], piece: Polygon) -> bool:
+    """Merge ``piece`` into the adjacent polygon in ``kept`` sharing the most edge."""
+    order = sorted(
+        range(len(kept)),
+        key=lambda i: (
+            kept[i].boundary.intersection(piece.boundary).length,
+            -kept[i].distance(piece),
+        ),
+        reverse=True,
+    )
+    for idx in order:
+        merged = unary_union([kept[idx], piece]).buffer(0)
+        if isinstance(merged, Polygon):
+            kept[idx] = merged
+            return True
+    return False
+
+
 def _absorb_slivers(cells: list[Polygon]) -> list[Polygon]:
     """Merge undersized cells into the neighbour they share the most edge with.
 
@@ -124,24 +145,27 @@ def _absorb_slivers(cells: list[Polygon]) -> list[Polygon]:
 
     if not kept:
         # Whole floor is smaller than one nominal unit -- it becomes one unit.
-        merged = unary_union(cells)
-        return [merged] if isinstance(merged, Polygon) else list(merged.geoms)
+        return _polygon_parts(unary_union(cells))
 
     for sliver in sorted(slivers, key=lambda c: c.area):
-        best_index = max(
-            range(len(kept)),
-            key=lambda i: (
-                kept[i].boundary.intersection(sliver.boundary).length,
-                -kept[i].distance(sliver),
-            ),
-        )
-        merged = unary_union([kept[best_index], sliver]).buffer(0)
-        if isinstance(merged, Polygon):
-            kept[best_index] = merged
-        else:
+        if not _merge_into_neighbor(kept, sliver):
             # Not actually adjacent -- leave the sliver as its own unit rather
             # than producing a MultiPolygon "unit".
             kept.append(sliver)
+
+    # Concave outlines can split a grid cell into multiple non-sliver parts;
+    # fold the smallest adjacent pieces back in to honour MAX_UNITS_PER_FLOOR.
+    while len(kept) > MAX_UNITS_PER_FLOOR:
+        kept.sort(key=lambda c: c.area)
+        merged_any = False
+        for i in range(len(kept)):
+            candidate = kept.pop(i)
+            if _merge_into_neighbor(kept, candidate):
+                merged_any = True
+                break
+            kept.insert(i, candidate)
+        if not merged_any:
+            break
     return kept
 
 
@@ -149,6 +173,12 @@ def subdivide_footprint(footprint_m: Polygon) -> list[Polygon]:
     """Cut a metre-space footprint into unit polygons that tile it exactly."""
     if footprint_m.is_empty or footprint_m.area <= 0:
         raise SegmentationError("footprint has no area")
+
+    if not footprint_m.is_valid:
+        repaired = footprint_m.buffer(0)
+        if not isinstance(repaired, Polygon) or repaired.is_empty or repaired.area <= 0:
+            raise SegmentationError("footprint geometry is invalid")
+        footprint_m = repaired
 
     n_units = max(1, min(MAX_UNITS_PER_FLOOR, round(footprint_m.area / TARGET_UNIT_AREA_SQM)))
     min_x, min_y, max_x, max_y = footprint_m.bounds
@@ -167,7 +197,11 @@ def subdivide_footprint(footprint_m: Polygon) -> list[Polygon]:
                 min_x + (col + 1) * cell_w,
                 min_y + (row + 1) * cell_h,
             )
-            cells.extend(_polygon_parts(footprint_m.intersection(cell)))
+            try:
+                clipped = footprint_m.intersection(cell)
+            except GEOSException as exc:
+                raise SegmentationError(f"footprint intersection failed: {exc}") from exc
+            cells.extend(_polygon_parts(clipped))
 
     if not cells:
         raise SegmentationError("subdivision produced no units")
@@ -202,12 +236,21 @@ def segment_building(
     geom = shape(footprint)
     if not isinstance(geom, Polygon):
         raise SegmentationError(f"expected a GeoJSON Polygon, got {geom.geom_type}")
+    if not geom.is_valid:
+        repaired = geom.buffer(0)
+        if not isinstance(repaired, Polygon) or repaired.is_empty or repaired.area <= 0:
+            raise SegmentationError("footprint geometry is invalid")
+        geom = repaired
 
     centroid = geom.centroid
     to_metres, to_lonlat = _projection(centroid.y, centroid.x)
     footprint_m = _map_polygon(geom, to_metres)
 
     level_count = infer_levels(height, levels)
+    if level_count > MAX_LEVELS:
+        raise SegmentationError(
+            f"inferred {level_count} levels exceeds 2-digit ULPIN limit ({MAX_LEVELS})"
+        )
     total_height = infer_height(height, level_count)
     floor_height = total_height / level_count
 

@@ -175,3 +175,38 @@ def test_unit_polygons_are_returned_as_geojson_in_lon_lat():
 def test_non_polygon_geometry_is_rejected():
     with pytest.raises(SegmentationError):
         segment_building({"type": "Point", "coordinates": [LON, LAT]}, ULPIN_2D)
+
+
+def test_excessive_height_exceeding_two_digit_floors_raises_segmentation_error():
+    with pytest.raises(SegmentationError):
+        segment_building(rect_footprint(), ULPIN_2D, height=360.0, levels=None)
+
+
+def test_bowtie_polygon_does_not_leak_geos_exception():
+    bowtie = {
+        "type": "Polygon",
+        "coordinates": [[
+            [LON, LAT],
+            [LON + 0.0004, LAT + 0.0004],
+            [LON + 0.0004, LAT],
+            [LON, LAT + 0.0004],
+            [LON, LAT],
+        ]],
+    }
+    try:
+        result = segment_building(bowtie, ULPIN_2D, levels=2)
+        assert len(result["floors"]) == 2
+    except SegmentationError:
+        pass
+
+
+def test_large_concave_c_shape_respects_max_units_cap():
+    # Wide E-like comb whose arms cross the same grid rows, splitting cells into >6 pieces.
+    comb = Polygon([
+        (0, 0), (120, 0), (120, 20), (100, 20), (100, 5), (80, 5), (80, 20),
+        (60, 20), (60, 5), (40, 5), (40, 20), (20, 20), (20, 5), (0, 5),
+    ])
+    units = subdivide_footprint(comb)
+    assert len(units) <= MAX_UNITS_PER_FLOOR
+    covered = unary_union(units)
+    assert covered.area == pytest.approx(comb.area, rel=1e-9)
