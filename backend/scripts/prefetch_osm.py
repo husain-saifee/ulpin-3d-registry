@@ -48,7 +48,7 @@ def _parse_levels(tags: dict) -> int | None:
     raw = tags.get("building:levels")
     try:
         levels = int(float(raw))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return levels if 1 <= levels <= 99 else None
 
@@ -157,6 +157,11 @@ def main() -> int:
     parser.add_argument("--bbox", nargs=4, type=float, metavar=("S", "W", "N", "E"), default=DEFAULT_BBOX)
     parser.add_argument("--limit", type=int, default=DEFAULT_LIMIT)
     args = parser.parse_args()
+    south, west, north, east = args.bbox
+    if south >= north or west >= east:
+        parser.error("--bbox requires south < north and west < east")
+    if args.limit < 1:
+        parser.error("--limit must be at least 1")
 
     collection = fetch(tuple(args.bbox), args.limit)
     if not collection["features"]:
