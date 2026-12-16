@@ -14,14 +14,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from database.db import init_db
+from database.seed_data import ensure_seeded
 from routers import buildings, floors, units
 from services import osm_service
 from services.ulpin_generator import DISCLAIMER
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    init_db()
+    ensure_seeded()
     yield
 
 

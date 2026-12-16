@@ -16,7 +16,9 @@ import json
 import random
 from datetime import date, timedelta
 
-from database.db import SessionLocal, engine, init_db
+from sqlalchemy import func, select
+
+from database import db as database_db
 from database.models import Base, Parcel, Transaction
 from services import osm_service
 from services.floor_segmenter import segment_building
@@ -142,16 +144,30 @@ def build_parcels() -> list[Parcel]:
 def seed(reset: bool = True) -> tuple[int, int]:
     """Rebuild the register. Returns (parcel count, building count)."""
     if reset:
-        Base.metadata.drop_all(engine)
-    init_db()
+        Base.metadata.drop_all(database_db.engine)
+    database_db.init_db()
 
     parcels = build_parcels()
     building_count = len({p.osm_id for p in parcels})
 
-    with SessionLocal() as session:
+    with database_db.SessionLocal() as session:
         session.add_all(parcels)
         session.commit()
     return len(parcels), building_count
+
+
+def ensure_seeded() -> bool:
+    """Initialize tables and seed the offline register if empty.
+
+    Returns True when seeding ran, False when the register already had rows.
+    """
+    database_db.init_db()
+    with database_db.SessionLocal() as session:
+        existing = session.scalar(select(func.count(Parcel.ulpin_3d)))
+        if existing and existing > 0:
+            return False
+    seed(reset=False)
+    return True
 
 
 if __name__ == "__main__":
