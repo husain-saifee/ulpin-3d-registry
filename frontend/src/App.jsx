@@ -159,7 +159,8 @@ export default function App() {
     async (ulpin) => {
       const result = await validateUlpin(ulpin);
       if (result.valid && result.registered && result.osm_id) {
-        const match = buildingList.find((item) => item.osm_id === result.osm_id);
+        const list = buildingList.length ? buildingList : await fetchBuildings();
+        const match = list.find((item) => item.osm_id === result.osm_id);
         if (match) {
           const [lat, lon] = match.centroid;
           const is3d = result.parsed?.kind === '3d';
