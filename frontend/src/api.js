@@ -1,7 +1,7 @@
 /** Thin wrappers over the backend contracts. Paths are origin-relative so the
  *  dev proxy (vite.config.js) and a same-origin deploy both work unchanged. */
 
-const BASE = import.meta.env.VITE_API_URL ?? '';
+const BASE = import.meta.env?.VITE_API_URL ?? '';
 
 async function get(path) {
   const response = await fetch(`${BASE}${path}`);
@@ -36,11 +36,11 @@ export async function fetchFloors(osmId) {
 }
 
 export async function fetchUnits(floorPrefix) {
-  return get(`/api/floor/${floorPrefix}/units`);
+  return get(`/api/floor/${encodeURIComponent(floorPrefix)}/units`);
 }
 
 export async function fetchUnit(ulpin3d) {
-  return get(`/api/unit/${ulpin3d}`);
+  return get(`/api/unit/${encodeURIComponent(ulpin3d)}`);
 }
 
 export async function validateUlpin(ulpin) {

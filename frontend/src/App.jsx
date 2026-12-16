@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import MapViewer from './components/MapViewer';
 import CesiumViewer from './components/CesiumViewer';
 import BuildingPanel from './components/BuildingPanel';
 import FloorSelector from './components/FloorSelector';
 import UnitGrid from './components/UnitGrid';
 import OwnershipCard from './components/OwnershipCard';
+import UlpinLookup from './components/UlpinLookup';
 import {
   fetchBuildings,
   fetchFloors,
@@ -13,6 +14,7 @@ import {
   fetchUnits,
   selectBuilding,
   toFeatureCollection,
+  validateUlpin,
 } from './api';
 
 /** Drafting furniture. The plan gets its scale bar from MapLibre, which knows
@@ -43,6 +45,7 @@ function DrawingFurniture({ mode }) {
 
 export default function App() {
   const [health, setHealth] = useState(null);
+  const [buildingList, setBuildingList] = useState([]);
   const [footprints, setFootprints] = useState(null);
   const [error, setError] = useState(null);
 
@@ -57,55 +60,92 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [missNote, setMissNote] = useState(false);
 
+  const seqRef = useRef({ building: 0, floor: 0, unit: 0 });
+
   useEffect(() => {
     Promise.all([fetchHealth(), fetchBuildings()])
       .then(([healthBody, buildings]) => {
         setHealth(healthBody);
+        setBuildingList(buildings);
         setFootprints(toFeatureCollection(buildings));
       })
       .catch((err) => setError(err.message));
   }, []);
 
-  const openLevel = useCallback(async (floorList, floorNumber) => {
+  const handleSelectUnit = useCallback(async (ulpin3d, expectedBuildingSeq = seqRef.current.building) => {
+    const unitSeq = ++seqRef.current.unit;
+    const detail = await fetchUnit(ulpin3d);
+    if (expectedBuildingSeq !== seqRef.current.building || unitSeq !== seqRef.current.unit) return;
+    setUnitDetail(detail);
+  }, []);
+
+  const openLevel = useCallback(async (floorList, floorNumber, buildingSeq = seqRef.current.building) => {
     const floor = floorList.find((f) => f.floor_number === floorNumber);
     if (!floor) return;
+    const floorSeq = ++seqRef.current.floor;
+    seqRef.current.unit += 1;
     setSelectedFloor(floorNumber);
+    setUnits([]);
     setUnitDetail(null);
     const body = await fetchUnits(floor.ulpin_3d_prefix);
+    if (buildingSeq !== seqRef.current.building || floorSeq !== seqRef.current.floor) return;
     setUnits(body.units);
   }, []);
 
-  const handleMapClick = useCallback(
-    async (lat, lon) => {
+  const loadBuildingAt = useCallback(
+    async (lat, lon, target = {}) => {
+      const buildingSeq = ++seqRef.current.building;
+      seqRef.current.floor += 1;
+      seqRef.current.unit += 1;
       setBusy(true);
       setError(null);
       try {
         const selection = await selectBuilding(lat, lon);
+        if (buildingSeq !== seqRef.current.building) return null;
         if (!selection) {
           // Open ground. Hold the current parcel, but say why nothing moved.
           setMissNote(true);
           setTimeout(() => setMissNote(false), 1800);
-          return;
+          return null;
         }
 
         setMissNote(false);
         setBuilding(selection);
+        setFloors([]);
+        setSelectedFloor(null);
+        setUnits([]);
         setUnitDetail(null);
 
         const floorBody = await fetchFloors(selection.osm_id);
+        if (buildingSeq !== seqRef.current.building) return null;
         setFloors(floorBody.floors);
         setView('axonometric');
 
-        // Open a mid level — it shows the stack off better than the ground.
-        const opening = floorBody.floors[Math.min(4, floorBody.floors.length - 1)];
-        await openLevel(floorBody.floors, opening.floor_number);
+        // Open the requested floor (on lookup) or a mid level to show the stack off.
+        const defaultFloor = floorBody.floors[Math.min(4, floorBody.floors.length - 1)];
+        const openingFloor = target.floorNumber ?? defaultFloor?.floor_number;
+        if (openingFloor != null) {
+          await openLevel(floorBody.floors, openingFloor, buildingSeq);
+        }
+        if (target.ulpin3d && buildingSeq === seqRef.current.building) {
+          await handleSelectUnit(target.ulpin3d, buildingSeq);
+        }
+        return selection;
       } catch (err) {
-        setError(err.message);
+        if (buildingSeq === seqRef.current.building) setError(err.message);
+        return null;
       } finally {
-        setBusy(false);
+        if (buildingSeq === seqRef.current.building) setBusy(false);
       }
     },
-    [openLevel],
+    [handleSelectUnit, openLevel],
+  );
+
+  const handleMapClick = useCallback(
+    (lat, lon) => {
+      loadBuildingAt(lat, lon);
+    },
+    [loadBuildingAt],
   );
 
   const handleSelectFloor = useCallback(
@@ -115,9 +155,23 @@ export default function App() {
     [floors, openLevel],
   );
 
-  const handleSelectUnit = useCallback((ulpin3d) => {
-    fetchUnit(ulpin3d).then(setUnitDetail).catch((err) => setError(err.message));
-  }, []);
+  const handleUlpinLookup = useCallback(
+    async (ulpin) => {
+      const result = await validateUlpin(ulpin);
+      if (result.valid && result.registered && result.osm_id) {
+        const match = buildingList.find((item) => item.osm_id === result.osm_id);
+        if (match) {
+          const [lat, lon] = match.centroid;
+          const is3d = result.parsed?.kind === '3d';
+          await loadBuildingAt(lat, lon, is3d
+            ? { floorNumber: result.parsed.floor_number, ulpin3d: result.parsed.ulpin_3d }
+            : {});
+        }
+      }
+      return result;
+    },
+    [buildingList, loadBuildingAt],
+  );
 
   return (
     <div className="app">
@@ -201,7 +255,7 @@ export default function App() {
               selectedUlpin={unitDetail?.ulpin_3d}
               exploded={exploded}
               onSelectFloor={handleSelectFloor}
-              onSelectUnit={handleSelectUnit}
+              onSelectUnit={(ulpin3d) => handleSelectUnit(ulpin3d).catch((err) => setError(err.message))}
             />
           </div>
 
@@ -233,6 +287,8 @@ export default function App() {
               records are fabricated.
             </span>
           </div>
+
+          <UlpinLookup onLookup={handleUlpinLookup} />
 
           {!building ? (
             <div className="empty-record">
@@ -270,7 +326,7 @@ export default function App() {
                   floorNumber={selectedFloor}
                   units={units}
                   selectedUlpin={unitDetail?.ulpin_3d}
-                  onSelect={handleSelectUnit}
+                  onSelect={(ulpin3d) => handleSelectUnit(ulpin3d).catch((err) => setError(err.message))}
                 />
               )}
               {unitDetail && <OwnershipCard unit={unitDetail} />}

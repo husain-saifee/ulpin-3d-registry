@@ -485,6 +485,68 @@ button {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2);
 }
 
+.lookup-block {
+  padding-top: 14px;
+  padding-bottom: 14px;
+}
+
+.lookup-form {
+  display: flex;
+  gap: 8px;
+}
+
+.lookup-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--hair-strong);
+  background: var(--paper-1);
+  color: var(--ink-1);
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+
+.lookup-input::placeholder {
+  color: var(--ink-3);
+}
+
+.lookup-submit {
+  flex-shrink: 0;
+  padding: 7px 13px;
+  border-radius: 7px;
+  background: var(--ink-1);
+  color: var(--paper-0);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  transition: opacity 0.3s var(--ease);
+}
+
+.lookup-submit:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.lookup-status {
+  margin: 9px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+}
+
+.lookup-status.is-malformed b,
+.lookup-status.is-registered b {
+  color: var(--accent);
+}
+
+.lookup-status.is-unknown b {
+  color: var(--ink-1);
+}
+
 .empty-record {
   padding: 38px var(--gutter);
 }

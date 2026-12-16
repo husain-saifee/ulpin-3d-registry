@@ -94,3 +94,32 @@ export function splitUlpin(ulpin) {
     return { ...segment, value };
   });
 }
+
+/** Classify a `/api/validate/{ulpin}` response so the UI distinguishes
+ *  malformed input from well-formed unregistered and registered identifiers. */
+export function describeValidation(result) {
+  if (!result) return null;
+  if (!result.valid) {
+    return {
+      tone: 'malformed',
+      label: 'Malformed',
+      detail: result.error || 'Expected 14-character building or 18-character room ULPIN',
+    };
+  }
+  const { parsed } = result;
+  const scope = parsed?.kind === '3d'
+    ? `Floor ${String(parsed.floor_number).padStart(2, '0')} · Room ${String(parsed.room_number).padStart(2, '0')}`
+    : `${parsed?.state_code ?? ''}${parsed?.district_code ?? ''}${parsed?.area_code ?? ''} base`;
+  if (!result.registered) {
+    return {
+      tone: 'unknown',
+      label: 'Valid format · Not registered',
+      detail: `${scope} — well-formed, absent from demo register`,
+    };
+  }
+  return {
+    tone: 'registered',
+    label: parsed?.kind === '3d' ? 'Registered unit' : 'Registered parcel',
+    detail: scope,
+  };
+}
