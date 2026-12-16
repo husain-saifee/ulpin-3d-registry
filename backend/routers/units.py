@@ -50,13 +50,24 @@ def get_unit(ulpin_3d: str, session: Session = Depends(get_session)):
     )
 
 
-@router.get("/api/validate/{ulpin}", response_model=schemas.ValidationResult)
+@router.get("/api/validate/{ulpin:path}", response_model=schemas.ValidationResult)
 def validate(ulpin: str, session: Session = Depends(get_session)):
     """Check a ULPIN's structure, and whether it exists in the demo register.
 
     A well-formed ULPIN is not necessarily a registered one -- the two are
     reported separately so the UI can distinguish "malformed" from "unknown".
     """
-    result = validate_ulpin(ulpin)
-    registered = result["valid"] and session.get(Parcel, ulpin.strip()) is not None
-    return schemas.ValidationResult(**result, registered=registered)
+    cleaned = ulpin.strip()
+    result = validate_ulpin(cleaned)
+    osm_id = None
+    if result["valid"]:
+        kind = result["parsed"]["kind"]
+        if kind == "2d":
+            osm_id = session.scalar(
+                select(Parcel.osm_id).where(Parcel.parent_ulpin_2d == cleaned).limit(1)
+            )
+        else:
+            osm_id = session.scalar(
+                select(Parcel.osm_id).where(Parcel.ulpin_3d == cleaned).limit(1)
+            )
+    return schemas.ValidationResult(**result, registered=osm_id is not None, osm_id=osm_id)

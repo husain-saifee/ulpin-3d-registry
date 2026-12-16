@@ -106,20 +106,32 @@ def test_unknown_unit_is_a_404(client):
 
 
 def test_validation_distinguishes_malformed_from_unregistered(client, demo_building):
+    lat, lon = demo_building["centroid"]
+    selection = client.post("/api/building/select", json={"lat": lat, "lon": lon}).json()
     floors = client.get(f"/api/building/{demo_building['osm_id']}/floors").json()["floors"]
     real_unit = client.get(f"/api/floor/{floors[0]['ulpin_3d_prefix']}/units").json()["units"][0]
 
-    registered = client.get(f"/api/validate/{real_unit['ulpin_3d']}").json()
-    assert registered["valid"] is True and registered["registered"] is True
-    assert registered["parsed"]["kind"] == "3d"
+    registered_3d = client.get(f"/api/validate/{real_unit['ulpin_3d']}").json()
+    assert registered_3d["valid"] is True and registered_3d["registered"] is True
+    assert registered_3d["parsed"]["kind"] == "3d"
+    assert registered_3d["osm_id"] == demo_building["osm_id"]
+
+    registered_2d = client.get(f"/api/validate/{selection['ulpin_2d']}").json()
+    assert registered_2d["valid"] is True and registered_2d["registered"] is True
+    assert registered_2d["parsed"]["kind"] == "2d"
+    assert registered_2d["osm_id"] == demo_building["osm_id"]
 
     well_formed_but_unknown = client.get("/api/validate/KA0599ZZ99ZZ990101").json()
     assert well_formed_but_unknown["valid"] is True
     assert well_formed_but_unknown["registered"] is False
+    assert well_formed_but_unknown["osm_id"] is None
 
     malformed = client.get("/api/validate/12345").json()
     assert malformed["valid"] is False and malformed["registered"] is False
     assert malformed["error"]
+
+    slashed = client.get("/api/validate/KA0501/bad").json()
+    assert slashed["valid"] is False and slashed["registered"] is False
 
 
 def test_every_ulpin_bearing_response_carries_the_disclaimer(client, demo_building):

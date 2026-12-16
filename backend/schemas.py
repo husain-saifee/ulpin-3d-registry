@@ -103,5 +103,6 @@ class ValidationResult(BaseModel):
         description="Whether this ULPIN exists in the demo register, as opposed "
                     "to merely being well-formed.",
     )
+    osm_id: str | None = None
     parsed: dict | None = None
     error: str | None = None
