@@ -1,165 +1,280 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/hero-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/hero-light.png" />
+  <img alt="3D ULPIN Registry banner illustrating the 18-character vertical identifier schema" src="assets/hero-dark.png" width="100%" />
+</picture>
+
 # 3D ULPIN — Vertical Property Registry
 
-A prototype that extends India's 2D land-parcel identifier (ULPIN / Bhu-Aadhaar)
-into the vertical dimension, so that an individual **floor and unit** inside a
-multi-storey building can carry its own unique, deterministic identifier.
+**Deterministic 18-character floor and room identifiers over an offline-first 2D cadastral plan and orthographic 3D stack.**
 
-Click a building on the 2D map → the backend resolves it to a base ULPIN, slices
-it into floor volumes and units, and issues a 3D ULPIN for every unit, each with
-its own ownership record and transaction history.
+[![License: MIT](https://img.shields.io/github/license/husain-saifee/ulpin-3d-registry?style=flat-square&color=9c3d2e&labelColor=161b22)](LICENSE)
+[![Last Commit](https://img.shields.io/github/last-commit/husain-saifee/ulpin-3d-registry?style=flat-square&color=58a6ff&labelColor=161b22)](https://github.com/husain-saifee/ulpin-3d-registry/commits/main)
+[![Repo Size](https://img.shields.io/github/repo-size/husain-saifee/ulpin-3d-registry?style=flat-square&color=8b949e&labelColor=161b22)](https://github.com/husain-saifee/ulpin-3d-registry)
+<br />
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab?style=flat-square&logo=python&logoColor=white&labelColor=161b22)
+![FastAPI](https://img.shields.io/badge/FastAPI-0.115.6-009688?style=flat-square&logo=fastapi&logoColor=white&labelColor=161b22)
+![React 19](https://img.shields.io/badge/React-19.1-20232a?style=flat-square&logo=react&logoColor=61dafb&labelColor=161b22)
+![MapLibre GL](https://img.shields.io/badge/MapLibre_GL-5.6-396cb0?style=flat-square&labelColor=161b22)
+![CesiumJS](https://img.shields.io/badge/CesiumJS-1.126-6cad37?style=flat-square&labelColor=161b22)
 
-```
-KA0501A3F9K2P70402
-└─ base ULPIN ─┘││└── room 02 (1-based, within the floor)
-   (14 chars)    │└─── floor 04
-                 └──── (unit type is a separate DB/API field, not ID-encoded)
-```
+</div>
 
-> **Simulated data.** Real ULPINs are issued by state revenue departments from
-> surveyed cadastral records under DILRMP. Nothing here touches those records —
-> identifiers are derived from OpenStreetMap building geometry for demonstration,
-> and every API response and screen carries this disclaimer. Owner names,
-> Aadhaar references and transactions are fabricated.
+## Contents
 
-## Why it works offline
+- [What and Why](#what-and-why)
+- [Product Preview](#product-preview)
+- [Features](#features)
+- [Architecture](#architecture)
+- [Quickstart](#quickstart)
+- [Usage and Identifier Format](#usage-and-identifier-format)
+- [Configuration](#configuration)
+- [Repository Layout](#repository-layout)
+- [Testing](#testing)
+- [Honest Roadmap and Limitations](#honest-roadmap-and-limitations)
+- [Tech Stack and Attribution](#tech-stack-and-attribution)
+- [Contributing and License](#contributing-and-license)
 
-Judging venues have unreliable Wi-Fi, so nothing on the request path calls an
-external API. `scripts/prefetch_osm.py` is the only code that talks to Overpass;
-it is run once during development and commits `data/demo_city/buildings.geojson`.
-The server, the database seed, and the 3D viewer all read from that file. No
-Cesium ion token is used anywhere — the 3D scene is built from our own geometry.
+## What and Why
 
-The one thing that does need the network is the 2D basemap's street tiles. The
-cached building footprints are drawn over a solid background, so with the network
-down the map still shows every clickable building, just without streets beneath.
+India's 14-character ULPIN (Bhu-Aadhaar) identifies a 2D land parcel but stops at the building footprint, leaving multi-storey flats and commercial suites without a shared vertical address. This prototype extends the base parcel code by four digits (`floor` + `room`) to deterministically subdivide cached OpenStreetMap buildings into tiled unit volumes with synthetic ownership ledgers[^1]. Every identifier is computed offline from local geometry and administrative bounds, requiring no Cesium ion token or live geocoder on the request path.
 
-## Running it
+> [!IMPORTANT]
+> **Simulated demonstration data only.** Official ULPINs are issued by state revenue departments from surveyed cadastral records under DILRMP. All identifiers, owner names, masked Aadhaar references (`XXXX-XXXX-NNNN`), encumbrances, and transactions in this repository are fabricated for prototyping and tagged with `is_simulated: true`.
 
-**Backend** (Python 3.11+):
+## Product Preview
 
-```bash
-cd backend
-python -m venv .venv
-.venv/Scripts/python -m pip install -r requirements.txt   # Linux/macOS: .venv/bin/python
-.venv/Scripts/python -m database.seed_data                # builds the register, offline
-.venv/Scripts/python -m uvicorn main:app --port 8000
-```
+| 2D Cadastral Plan Sheet (`MapViewer`) | 3D Orthographic Axonometric (`CesiumViewer`) |
+| :---: | :---: |
+| ![2D cadastral plan view over Bengaluru showing 50 cached building footprints and ULPIN lookup panel](assets/plan-view.png) | ![3D orthographic exploded stack of One Trade Tower highlighting Floor 04 Room 01 and its 18-character ownership card](assets/axonometric-view.png) |
+| *50 cached Bengaluru footprints rendered immediately over paper ground, with optional OpenFreeMap street linework underneath.* | *Exploded isometric floor stack with lifted unit callout, dimensioned 18-character ULPIN plate, and synthetic title ledger.* |
 
-**Frontend** (Node 20+):
+<div align="center">
+  <img src="assets/demo-explode.gif" alt="Interactive walkthrough of looking up a 3D ULPIN, exploding the orthographic stack, and re-assembling floors" width="90%" />
+  <br />
+  <sub>Real browser capture: looking up <code>KA05015FJQRH2Q0401</code> switches to the 3D orthographic stack and toggles exploded/assembled levels.</sub>
+</div>
 
-```bash
-cd frontend
-npm install
-npm run dev        # http://127.0.0.1:5173, proxies /api to port 8000
-```
+## Features
 
-Interactive API docs: <http://127.0.0.1:8000/docs>
-
-To curate a different demo area (needs network, run once):
-
-```bash
-cd backend
-.venv/Scripts/python scripts/prefetch_osm.py --bbox 12.96 77.58 13.00 77.64 --limit 50
-.venv/Scripts/python -m database.seed_data
-```
-
-## Design
-
-The interface is built as a **cadastral survey sheet**, not a dashboard: ink
-linework on diazo print stock, square corners, a title block, a north arrow that
-turns to match the camera. The vernacular is drafting, because the thing this
-project does — slicing a building into its levels — is an *exploded axonometric*,
-a drawing convention that already exists for exactly this purpose.
-
-- **Palette** — one warm neutral family and exactly one accent: `paper #F1EEE7`
-  through `#E3DDCE` for the drafting field, warm charcoal `#241F19` for ink, and
-  lac red `#9C3D2E` for the parcel identifier and the selected level. Unit uses
-  are told apart by **hatch** — solid, diagonal, cross, dot — the way a drawing
-  distinguishes materials, so hue never has to carry them.
-- **Type** — Satoshi for display and body, JetBrains Mono for every identifier,
-  area and coordinate.
-- **Signature** — the base ULPIN annotated with drafting dimension brackets
-  (`├──┤`) labelled State / District / Tehsil / Village / Plot, the way a
-  measurement is annotated along a plot edge. The vertical extension repeats the
-  device as a descending stack in the unit record.
-- **The 3D view is a true axonometric** — Cesium runs an orthographic frustum, so
-  parallel edges stay parallel and the result reads as a drawing rather than a
-  render. Levels deal out bottom-to-top when exploded, and the selected level
-  gets a leader line and callout.
-
-Quality floor: responsive to 430px, visible keyboard focus, and
-`prefers-reduced-motion` honoured (the explode sequence snaps instead of easing).
+- **Offline-first 2D parcel picking**: `POST /api/building/select` resolves map clicks against a Shapely `STRtree` spatial index over [buildings.geojson](backend/data/demo_city/buildings.geojson) with a ~30 m fingertip tolerance.
+- **Deterministic 18-character ULPIN v2**: hashes rounded building centroids (`COORD_PRECISION = 6`) via `blake2b` into an 8-character ambiguity-safe alphabet (`34^8` combinations) plus 2-digit floor and room extensions.
+- **Exact floor-plate tiling**: projects footprints into local metre space, subdivides into `~80 m²` grids (capped at 6 units per floor), and absorbs undersized slivers (`< 15 m²`) into adjacent neighbours without gaps or overlaps.
+- **14- and 18-character validation & lookup**: `GET /api/validate/{ulpin}` distinguishes malformed strings from valid-but-unregistered IDs and registered 2D/3D parcels, opening matched buildings and units directly in the UI.
+- **Zero-token 3D orthographic viewer**: renders staggered exploded floor volumes and per-unit extrusions in CesiumJS with the globe disabled and keyboard/reduced-motion preferences respected.
 
 ## Architecture
 
+```mermaid
+flowchart LR
+  subgraph Client["Frontend (React 19 + Vite)"]
+    MV["MapViewer (MapLibre GL)<br/>Offline paper + parcels"]
+    CV["CesiumViewer (CesiumJS)<br/>Orthographic exploded stack"]
+    UI["UlpinLookup · FloorSelector<br/>UnitGrid · OwnershipCard"]
+  end
+
+  subgraph API["Backend (FastAPI + SQLAlchemy)"]
+    RT["Routers<br/>buildings · floors · units"]
+    UG["ulpin_generator.py<br/>blake2b 2D/3D IDs + parser"]
+    FS["floor_segmenter.py<br/>Metre-space grid + sliver merge"]
+    OS["osm_service.py<br/>STRtree over cached GeoJSON"]
+  end
+
+  subgraph OfflineData["Offline Data & Seed"]
+    GJ["buildings.geojson<br/>(50 buildings)"]
+    AR["admin_regions.json<br/>(LGD-shaped demo codes)"]
+    DB[("SQLite Register<br/>4,899 units · 7,547 tx")]
+    PF["scripts/prefetch_osm.py<br/>(Dev-only Overpass fetch)"]
+  end
+
+  MV -->|Click lat/lon| RT
+  UI -->|Lookup / Select| RT
+  RT -->|Floors & Units| CV
+  RT --> UG
+  RT --> OS
+  FS --> UG
+  OS --> GJ
+  UG --> AR
+  RT --> DB
+  PF -.->|Pre-fetched once| GJ
 ```
-Frontend (React + Vite)
-  MapViewer.jsx      2D map, MapLibre GL + OpenFreeMap, click to select
-  CesiumViewer.jsx   3D exploded floor stack, CesiumJS, no ion token
-  BuildingPanel / FloorSelector / UnitGrid / OwnershipCard
-         │ REST (JSON + GeoJSON)
-Backend (FastAPI)
-  services/ulpin_generator.py   ★ deterministic ULPIN generation + parsing
-  services/floor_segmenter.py   ★ floor volumes and unit subdivision
-  services/osm_service.py         reads the cached GeoJSON (never Overpass)
-  routers/{buildings,floors,units}.py
-  database/  SQLAlchemy models + deterministic synthetic seed → SQLite
-         │
-  data/demo_city/buildings.geojson   pre-fetched, committed, 50 buildings
+
+<details>
+<summary>What changed in the ULPIN v2 repair & hardening pass (see <a href="CHANGELOG.md">CHANGELOG.md</a>)</summary>
+
+```diff
+- KA 05 ... (v1 4-digit plot hash, 10,000-slot collision risk + unit type in ID)
++ KA 05 01 5FJQRH2Q 04 01   (v2 8-char blake2b building code + 2-digit floor + 2-digit room)
+
+- MapLibre waited on external OpenFreeMap TileJSON before loading clickable footprints
++ Offline paper style mounts parcels & click handlers first; street tiles attach asynchronously
 ```
 
-The two starred modules are the substance; everything else is plumbing.
+</details>
 
-### ULPIN generation
+## Quickstart
 
-The 14-character base is `[state:2 alpha][district:2][area:2][building:8]`.
-Administrative codes come from a static bundled table (`data/admin_regions.json`)
-rather than a live geocoder. The building code is a blake2b hash of the centroid
-rounded to 6 decimals, base-encoded over an 8-character, 34-symbol alphabet
-(digits plus A-Z minus the easily-misread I/O) — blake2b rather than Python's
-`hash()`, which is salted per process and would renumber every parcel on
-restart. That's a ~1.8×10¹² value space, wide enough that two distinct
-buildings colliding is effectively impossible.
+**Prerequisites**: Python `3.11+` (tested on `3.13.1`), Node.js `20+` (tested on `v22.13.1`).
 
-Floor and room are each **2 digits** (00-99). Room is a simple 1-based index
-within its floor, not a conventional flat number — floor is already its own
-segment, so there's no need to double-encode it. Unit type (residential,
-commercial, parking, common) is a plain DB/API field, not part of the ID.
+1. **Create a virtual environment and install backend dependencies**:
+   ```powershell
+   # Windows PowerShell
+   cd backend
+   python -m venv .venv
+   .\.venv\Scripts\python -m pip install -r requirements.txt
+   ```
+   ```bash
+   # Linux / macOS
+   cd backend
+   python3 -m venv .venv
+   .venv/bin/python -m pip install -r requirements.txt
+   ```
 
-### Floor and unit segmentation
+2. **Start the API server** (auto-initializes and seeds the SQLite register on first boot if empty, or run `.venv\Scripts\python -m database.seed_data` explicitly):
+   ```powershell
+   .\.venv\Scripts\python -m uvicorn main:app --port 8000
+   ```
 
-OSM supplies an outline and usually a level count, never interior layouts, so
-unit boundaries are synthesised: the footprint is projected to local metres, cut
-into a grid sized from a ~80 m² target unit, and each cell clipped back to the
-outline. Undersized slivers are merged into the neighbour they share the most
-edge with, so **units tile their floor exactly** — no gaps, no overlaps. Missing
-tags fall back to `levels = height / 3.5`, then to 4 floors.
+3. **Install frontend dependencies and start the Vite dev server** (in a second terminal):
+   ```powershell
+   cd frontend
+   npm ci
+   npm run dev
+   ```
 
-## API
+4. Open <http://127.0.0.1:5173> (the dev server proxies `/api` to `127.0.0.1:8000`; interactive Swagger docs live at <http://127.0.0.1:8000/docs>).
 
-| Endpoint | Purpose |
-|---|---|
-| `GET /api/health` | Status + cached-dataset metadata |
-| `GET /api/building` | All cached footprints, for the map overlay |
-| `POST /api/building/select` | `{lat, lon}` → building + base ULPIN (404 on open ground) |
-| `GET /api/building/{osm_id}/floors` | Floors with extrusion altitudes |
-| `GET /api/floor/{prefix}/units` | Units on one floor |
-| `GET /api/unit/{ulpin_3d}` | Full ownership record + transactions |
-| `GET /api/validate/{ulpin}` | Structure check, and whether it is registered |
+> [!TIP]
+> To inspect CLI options for curating a different Overpass bounding box during development, run `.\.venv\Scripts\python scripts\prefetch_osm.py --help` inside `backend/`.
 
-`valid` (well-formed) and `registered` (exists in the register) are reported
-separately so the UI can tell "malformed" from "unknown".
+## Usage and Identifier Format
 
-## Tests
+Every 3D ULPIN concatenates six contiguous segments (18 characters total) with an alphabet of $34$ symbols (`0-9`, `A-Z` omitting `I` and `O`) for the building hash, yielding:
+
+$$34^8 = 1{,}785{,}793{,}904{,}896 \approx 1.79 \times 10^{12} \text{ building codes}$$
+
+| Segment | Width | Charset | Example | Meaning |
+| :--- | :---: | :--- | :--- | :--- |
+| State | 2 | `A-Z` | `KA` | Alpha state code from [admin_regions.json](backend/data/admin_regions.json) |
+| District | 2 | `0-9` | `05` | District/taluk code (`05` = Bengaluru Urban demo region) |
+| Area | 2 | `0-9` | `01` | Area/zone code (`99` outside mapped demo bounding boxes) |
+| Building | 8 | `0-9A-HJ-NP-Z` | `5FJQRH2Q` | `blake2b` digest of centroid rounded to 6 decimals |
+| Floor | 2 | `0-9` | `04` | 0-indexed level (`00` = Ground, `00`–`99`) |
+| Room | 2 | `0-9` | `01` | 1-based sequence within the floor (`01`–`99`) |
+
+Use the **ULPIN Lookup** input in the right-hand panel or call the REST API directly (press <kbd>Enter</kbd> after typing an ID to submit):
+
+```powershell
+# PowerShell — validate an 18-character registered unit ULPIN
+Invoke-RestMethod http://127.0.0.1:8000/api/validate/KA05015FJQRH2Q0401
+```
 
 ```bash
-cd backend && .venv/Scripts/python -m pytest -q
+# POSIX — same check with curl
+curl -s http://127.0.0.1:8000/api/validate/KA05015FJQRH2Q0401
 ```
 
-Covers ULPIN determinism and round-tripping, exact floor tiling (including
-concave and undersized footprints), and every API contract end-to-end.
+![Terminal verification showing deterministic database seeding, passing backend/frontend tests, and live JSON output from /api/validate](assets/cli-verify.png)
 
-## Attribution
+![Measured dataset breakdown across 50 cached Bengaluru buildings, 4,899 seeded units, and 7,547 ownership transactions](assets/dataset-distribution.png)
 
-Building data © OpenStreetMap contributors, ODbL. Basemap tiles by OpenFreeMap
-(© OpenMapTiles). 3D rendering by CesiumJS (Apache 2.0).
+## Configuration
+
+Copy [.env.example](.env.example) to `.env` if you need non-default ports or storage paths.
+
+| Variable | Default | Scope | Purpose |
+| :--- | :--- | :--- | :--- |
+| `ALLOWED_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Backend | Comma-separated CORS origins permitted by FastAPI |
+| `ULPIN_DB_PATH` | `backend/data/database.db` | Backend | Optional override path for the SQLite ownership register |
+| `VITE_API_URL` | `""` (dev proxy `http://127.0.0.1:8000`) | Frontend | Optional API base URL when serving frontend outside Vite proxy |
+
+## Repository Layout
+
+```text
+.
+├── .github/                  # CI workflow, Dependabot, and issue/PR templates
+├── assets/                   # Verified screenshots, dataset chart, CLI capture, and branding
+├── backend/
+│   ├── data/                 # Static admin_regions.json and pre-fetched buildings.geojson
+│   ├── database/             # SQLAlchemy models, configurable db.py, and deterministic seed_data.py
+│   ├── routers/              # FastAPI routes: buildings, floors, units (+ /api/validate)
+│   ├── scripts/              # Dev-only Overpass curation script (prefetch_osm.py)
+│   ├── services/             # Core ULPIN generator, floor/unit segmenter, and OSM STRtree lookup
+│   ├── tests/                # Pytest suite (54 tests across API, segmenter, ULPIN, prefetch)
+│   ├── main.py               # FastAPI app + auto-seeding lifespan
+│   └── requirements.txt      # Pinned backend dependencies
+├── docs/superpowers/specs/   # ULPIN v2 format design specification
+├── frontend/
+│   ├── src/
+│   │   ├── components/       # MapViewer, CesiumViewer, UlpinLookup, UlpinDimension, OwnershipCard, etc.
+│   │   ├── api.js            # Origin-relative REST client wrappers
+│   │   ├── theme.js          # Survey palette, hatch mappings, and ULPIN helpers
+│   │   └── App.jsx           # Sheet state & sequence-guarded async transitions
+│   └── tests/                # Node native test suite (node --test)
+├── .env.example
+├── CHANGELOG.md
+├── CONTRIBUTING.md
+├── LICENSE
+└── SECURITY.md
+```
+
+## Testing
+
+All verification commands below were executed on a clean clone after final edits:
+
+```powershell
+# Backend (54 tests)
+cd backend && .\.venv\Scripts\python -m pytest -v
+
+# Frontend unit tests (6 tests) & production bundle
+cd frontend && npm test && npm run build
+```
+
+<details>
+<summary>Trimmed clean-room verification output (54 backend tests + 6 frontend tests + Vite build)</summary>
+
+```text
+Seeded 4899 parcels across 50 buildings.
+......................................................                   [100%]
+54 passed, 1 warning in 7.11s
+
+# Subtest: theme ULPIN & formatting helpers (3/3 ok)
+# Subtest: api helpers (2/2 ok)
+# Subtest: ULPIN validation status classification (1/1 ok)
+# tests 6 | # pass 6 | # fail 0
+
+vite v7.3.6 building client environment for production...
+✓ 44 modules transformed.
+✓ built in 18.14s
+```
+
+</details>
+
+## Honest Roadmap and Limitations
+
+> [!NOTE]
+> **Known operational limits**: street basemap tiles (`tiles.openfreemap.org`) and `Satoshi` / `JetBrains Mono` fonts require internet access; when offline or blocked, the app falls back to system fonts and renders all 50 clickable building footprints over the warm paper ground.
+
+Deferred minor items logged for future releases:
+
+- [ ] Fix `formatDate` in [theme.js](frontend/src/theme.js#L53-L60) to pass `timeZone: 'UTC'` so ISO date strings do not shift by one day in negative-UTC browser timezones (`m1`).
+- [ ] Switch `CesiumViewer` explode/assemble loop in [CesiumViewer.jsx](frontend/src/components/CesiumViewer.jsx#L147-L155) from fixed 60 fps stepping to elapsed-delta timing (`m2`).
+- [ ] Defer orthographic `frustum.width` tightening on `Assemble` until the 1.1 s collapse sequence finishes (`m3`).
+- [ ] Update stale `"<base>-Fnn"` docstrings in [models.py](backend/database/models.py#L27) and [floors.py](backend/routers/floors.py#L20) (`m4`).
+- [ ] Split Cesium vendor bundle via Vite `manualChunks` to resolve the >500 kB chunk-size advisory (`m5`).
+- [ ] Pluralize `"character"` caption in [UlpinDimension.jsx](frontend/src/components/UlpinDimension.jsx#L43) and tighten `room_number` / `parse_ulpin` type guards (`m6`, `m7`).
+- [ ] Filter floor-0 footprint area in [buildings.py](backend/routers/buildings.py#L38-L42) by `osm_id` instead of `parent_ulpin_2d` (`m8`).
+
+## Tech Stack and Attribution
+
+- **Backend**: Python 3.13, FastAPI 0.115.6, SQLAlchemy 2.0.36, Pydantic 2.10.4, Shapely 2.0.6, SQLite, Pytest 8.3.4
+- **Frontend**: React 19.1, Vite 7.0, MapLibre GL 5.6, CesiumJS 1.126, Node `node:test`
+- **Data Attribution**: Building footprints © OpenStreetMap contributors (ODbL); street basemap tiles by OpenFreeMap (© OpenMapTiles); 3D rendering by CesiumJS (Apache 2.0).
+
+## Contributing and License
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development workflow guidelines and [SECURITY.md](SECURITY.md) for reporting vulnerabilities. Released under the [MIT License](LICENSE).
+
+[^1]: Format details and v2 collision analysis are documented in [docs/superpowers/specs/2026-08-28-ulpin-v2-format-design.md](docs/superpowers/specs/2026-08-28-ulpin-v2-format-design.md).
