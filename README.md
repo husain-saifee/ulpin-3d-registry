@@ -10,6 +10,7 @@
 
 **Deterministic 18-character floor and room identifiers over an offline-first 2D cadastral plan and orthographic 3D stack.**
 
+[![CI](https://img.shields.io/github/actions/workflow/status/husain-saifee/ulpin-3d-registry/ci.yml?branch=main&style=flat-square&labelColor=161b22)](https://github.com/husain-saifee/ulpin-3d-registry/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/husain-saifee/ulpin-3d-registry?style=flat-square&color=9c3d2e&labelColor=161b22)](LICENSE)
 [![Last Commit](https://img.shields.io/github/last-commit/husain-saifee/ulpin-3d-registry?style=flat-square&color=58a6ff&labelColor=161b22)](https://github.com/husain-saifee/ulpin-3d-registry/commits/main)
 [![Repo Size](https://img.shields.io/github/repo-size/husain-saifee/ulpin-3d-registry?style=flat-square&color=8b949e&labelColor=161b22)](https://github.com/husain-saifee/ulpin-3d-registry)
