@@ -5,74 +5,110 @@ import { INK } from '../theme';
 
 const BENGALURU = { lon: 77.61, lat: 12.98, zoom: 13.2 };
 
-/** A cadastral plan sheet, not a basemap: paper ground, hairline ink roads,
- *  no fills competing with the parcels. Street tiles need the network; the
- *  cached parcels are drawn over a paper background layer, so with the network
- *  down every clickable footprint still plots, just without streets beneath. */
-const STYLE = {
+/** Offline-first base style: renders immediately with zero network calls so
+ *  cached parcels stay visible and clickable even when basemap tiles hang. */
+const OFFLINE_STYLE = {
   version: 8,
   glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-  sources: {
-    openfreemap: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' },
-  },
-  layers: [
-    { id: 'paper', type: 'background', paint: { 'background-color': INK.paper1 } },
-    {
-      id: 'water',
-      type: 'fill',
-      source: 'openfreemap',
-      'source-layer': 'water',
-      paint: { 'fill-color': INK.paper2 },
-    },
-    {
-      id: 'roads',
-      type: 'line',
-      source: 'openfreemap',
-      'source-layer': 'transportation',
-      paint: {
-        'line-color': INK.line,
-        'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.4, 16, 1.4],
-      },
-    },
-    {
-      id: 'road-labels',
-      type: 'symbol',
-      source: 'openfreemap',
-      'source-layer': 'transportation_name',
-      layout: {
-        'text-field': ['get', 'name'],
-        'text-font': ['Noto Sans Regular'],
-        'text-size': 10,
-        'text-letter-spacing': 0.08,
-        'symbol-placement': 'line',
-      },
-      paint: {
-        'text-color': INK.ink3,
-        'text-halo-color': INK.paper1,
-        'text-halo-width': 1.4,
-      },
-    },
-  ],
+  sources: {},
+  layers: [{ id: 'paper', type: 'background', paint: { 'background-color': INK.paper1 } }],
 };
+
+const BASEMAP_LAYERS = [
+  {
+    id: 'water',
+    type: 'fill',
+    source: 'openfreemap',
+    'source-layer': 'water',
+    paint: { 'fill-color': INK.paper2 },
+  },
+  {
+    id: 'roads',
+    type: 'line',
+    source: 'openfreemap',
+    'source-layer': 'transportation',
+    paint: {
+      'line-color': INK.line,
+      'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.4, 16, 1.4],
+    },
+  },
+  {
+    id: 'road-labels',
+    type: 'symbol',
+    source: 'openfreemap',
+    'source-layer': 'transportation_name',
+    layout: {
+      'text-field': ['get', 'name'],
+      'text-font': ['Noto Sans Regular'],
+      'text-size': 10,
+      'text-letter-spacing': 0.08,
+      'symbol-placement': 'line',
+    },
+    paint: {
+      'text-color': INK.ink3,
+      'text-halo-color': INK.paper1,
+      'text-halo-width': 1.4,
+    },
+  },
+];
+
+function syncParcels(map, buildings, framedRef) {
+  const source = map.getSource('parcels');
+  if (!source || !buildings?.features?.length) return;
+  source.setData(buildings);
+
+  if (framedRef.current) return;
+  framedRef.current = true;
+
+  const bounds = new maplibregl.LngLatBounds();
+  for (const feature of buildings.features) {
+    for (const [lon, lat] of feature.geometry.coordinates[0]) {
+      bounds.extend([lon, lat]);
+    }
+  }
+  map.fitBounds(bounds, { padding: 70, maxZoom: 16, duration: 0 });
+}
+
+function syncSelection(map, selectedOsmId, previousSelection) {
+  if (!map.getSource('parcels')) return;
+  if (previousSelection.current) {
+    map.setFeatureState(
+      { source: 'parcels', id: previousSelection.current },
+      { selected: false },
+    );
+  }
+  if (selectedOsmId) {
+    map.setFeatureState({ source: 'parcels', id: selectedOsmId }, { selected: true });
+  }
+  previousSelection.current = selectedOsmId;
+}
 
 export default function MapViewer({ buildings, selectedOsmId, onSelectPoint }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const hoveredRef = useRef(null);
-  // Held in a ref so the click handler, registered once, always calls the
-  // current callback without needing to re-register.
+  const framedRef = useRef(false);
+  const previousSelection = useRef(null);
+  const buildingsRef = useRef(buildings);
+  const selectedOsmIdRef = useRef(selectedOsmId);
   const onSelectRef = useRef(onSelectPoint);
+
+  buildingsRef.current = buildings;
+  selectedOsmIdRef.current = selectedOsmId;
   onSelectRef.current = onSelectPoint;
 
   useEffect(() => {
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: STYLE,
+      style: OFFLINE_STYLE,
       center: [BENGALURU.lon, BENGALURU.lat],
       zoom: BENGALURU.zoom,
       attributionControl: { compact: true },
     });
     mapRef.current = map;
+
+    // Ignore offline/hanging remote vector tile fetch failures cleanly.
+    map.on('error', () => {});
 
     // A real scale bar, driven by the map. A drawn-on one would be stating a
     // measurement it does not know.
@@ -144,62 +180,34 @@ export default function MapViewer({ buildings, selectedOsmId, onSelectPoint }) {
         }
         hoveredRef.current = null;
       });
+
+      // Render cached footprints immediately before requesting optional remote street tiles.
+      syncParcels(map, buildingsRef.current, framedRef);
+      syncSelection(map, selectedOsmIdRef.current, previousSelection);
+
+      try {
+        map.addSource('openfreemap', { type: 'vector', url: 'https://tiles.openfreemap.org/planet' });
+        for (const layer of BASEMAP_LAYERS) {
+          map.addLayer(layer, 'parcel-fill');
+        }
+      } catch {
+        // Offline paper sheet still works when optional basemap cannot initialize.
+      }
     });
 
     return () => map.remove();
   }, []);
 
-  // Plot the parcels once they arrive, and frame them: the cached sheet covers
-  // a few square kilometres, so the opening view must land on it rather than
-  // leaving the reader hunting for clickable footprints.
-  const framedRef = useRef(false);
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !buildings?.features?.length) return;
-
-    const apply = () => {
-      const source = map.getSource('parcels');
-      if (!source) return;
-      source.setData(buildings);
-
-      if (framedRef.current) return;
-      framedRef.current = true;
-
-      const bounds = new maplibregl.LngLatBounds();
-      for (const feature of buildings.features) {
-        for (const [lon, lat] of feature.geometry.coordinates[0]) {
-          bounds.extend([lon, lat]);
-        }
-      }
-      map.fitBounds(bounds, { padding: 70, maxZoom: 16, duration: 0 });
-    };
-
-    if (map.isStyleLoaded() && map.getSource('parcels')) apply();
-    else map.once('idle', apply);
+    if (map.getSource('parcels')) syncParcels(map, buildings, framedRef);
   }, [buildings]);
 
-  // Mirror the sheet's selection into the map's feature state.
-  const previousSelection = useRef(null);
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-
-    const apply = () => {
-      if (!map.getSource('parcels')) return;
-      if (previousSelection.current) {
-        map.setFeatureState(
-          { source: 'parcels', id: previousSelection.current },
-          { selected: false },
-        );
-      }
-      if (selectedOsmId) {
-        map.setFeatureState({ source: 'parcels', id: selectedOsmId }, { selected: true });
-      }
-      previousSelection.current = selectedOsmId;
-    };
-
-    if (map.isStyleLoaded()) apply();
-    else map.once('idle', apply);
+    if (map.getSource('parcels')) syncSelection(map, selectedOsmId, previousSelection);
   }, [selectedOsmId]);
 
   return <div ref={containerRef} className="map-canvas" />;
